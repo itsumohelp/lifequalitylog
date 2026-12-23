@@ -1,38 +1,93 @@
 name: Create Draft Release
 
 on:
-  workflow_run:
-    workflows: ["Update CHANGELOG on merge"]
-    types: [completed]
+  pull_request_target:
+    types: [closed]
+    branches: [master]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: draft-release-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
 
 jobs:
   draft-release:
-    if: github.event.workflow_run.conclusion == 'success'
+    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - name: Create version tag and draft release
+        uses: actions/github-script@v7
         with:
-          fetch-depth: 0
+          script: |
+            const repo = context.repo;
+            const mergeSha = context.payload.pull_request.merge_commit_sha;
+            if (!mergeSha) throw new Error('Merge commit SHA is missing');
 
-      - name: Extract version and changelog from CHANGELOG.md
-        id: changelog
-        run: |
-          VERSION=$(grep -m1 '## \[' CHANGELOG.md | sed 's/## \[\(.*\)\].*/\1/')
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+            const parseVersion = (name) => {
+              const match = /^v(\d+)\.(\d+)\.(\d+)$/.exec(name);
+              return match ? match.slice(1).map(Number) : null;
+            };
+            const compareVersions = (left, right) =>
+              left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
 
-          CONTENT=$(awk '/^## \[/{count++; if(count==1){next} if(count==2){exit}} count==1{print}' CHANGELOG.md)
-          echo "content<<EOF" >> $GITHUB_OUTPUT
-          echo "$CONTENT" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
+            let tagName;
+            for (let attempt = 0; attempt < 5; attempt++) {
+              const tags = await github.paginate(github.rest.repos.listTags, {
+                ...repo,
+                per_page: 100,
+              });
+              const existingTag = tags.find(
+                (tag) => parseVersion(tag.name) && tag.commit.sha === mergeSha,
+              );
+              if (existingTag) {
+                tagName = existingTag.name;
+                break;
+              }
 
-      - name: Create or update draft release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.changelog.outputs.version }}
-          name: v${{ steps.changelog.outputs.version }}
-          body: ${{ steps.changelog.outputs.content }}
-          generate_release_notes: true
-          draft: true
+              const releases = await github.paginate(github.rest.repos.listReleases, {
+                ...repo,
+                per_page: 100,
+              });
+              const versions = [...tags.map((tag) => tag.name), ...releases.map((release) => release.tag_name)]
+                .map(parseVersion)
+                .filter(Boolean)
+                .sort(compareVersions);
+              const latest = versions.at(-1) ?? [0, 0, 0];
+              const candidate = `v${latest[0]}.${latest[1]}.${latest[2] + 1}`;
+
+              try {
+                await github.rest.git.createRef({
+                  ...repo,
+                  ref: `refs/tags/${candidate}`,
+                  sha: mergeSha,
+                });
+                tagName = candidate;
+                break;
+              } catch (error) {
+                if (error.status !== 422 || attempt === 4) throw error;
+                await new Promise((resolve) => setTimeout(resolve, 1000));
+              }
+            }
+            if (!tagName) throw new Error('Could not allocate a version tag');
+
+            const releases = await github.paginate(github.rest.repos.listReleases, {
+              ...repo,
+              per_page: 100,
+            });
+            const existingRelease = releases.find((release) => release.tag_name === tagName);
+            if (existingRelease) {
+              core.info(`Release already exists: ${existingRelease.html_url}`);
+              return;
+            }
+
+            const { data: release } = await github.rest.repos.createRelease({
+              ...repo,
+              tag_name: tagName,
+              target_commitish: mergeSha,
+              name: tagName,
+              draft: true,
+              generate_release_notes: true,
+            });
+            core.info(`Created draft release: ${release.html_url}`);
