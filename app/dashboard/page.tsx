@@ -1,5 +1,7 @@
 import { auth } from "@/auth";
 import { redirect } from "next/navigation";
+import Link from "next/link";
+import { ChartNoAxesColumn, Users } from "lucide-react";
 import prisma from "@/lib/prisma";
 import UnifiedChat from "../componets/UnifiedChat";
 import { Suspense } from "react";
@@ -96,7 +98,7 @@ export default async function DashboardPage({
     isPublic: boolean;
     allowNewMembers: boolean;
   }[] = [];
-  let circleBalances: {
+  const circleBalances: {
     circleId: string;
     circleName: string;
     balance: number;
@@ -293,13 +295,6 @@ export default async function DashboardPage({
     const circleBalanceAfterMap = new Map<string, number>();
 
     for (const circleId of circleIds) {
-      // このサークルの最新スナップショットを取得
-      const latestSnapshot = snapshots.find((s) => s.circleId === circleId);
-      const snapshotDate = latestSnapshot
-        ? new Date(latestSnapshot.createdAt)
-        : null;
-      const snapshotAmount = latestSnapshot?.amount || 0;
-
       // スナップショット以降のトランザクションを時系列順に取得
       type Transaction = {
         id: string;
@@ -489,6 +484,25 @@ export default async function DashboardPage({
         <IOSAuthCallback />
       </Suspense>
       <div className="mx-auto max-w-md flex flex-col flex-1 w-full min-h-0">
+        <nav
+          aria-label="みんなの家計と統計"
+          className="flex shrink-0 items-center justify-end gap-1 border-b border-slate-100 px-3"
+        >
+          <Link
+            href="/explore"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-slate-500 transition-colors hover:bg-sky-50 hover:text-sky-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+          >
+            <Users size={14} aria-hidden="true" />
+            みんなの家計
+          </Link>
+          <Link
+            href="/analysis"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-slate-500 transition-colors hover:bg-sky-50 hover:text-sky-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+          >
+            <ChartNoAxesColumn size={14} aria-hidden="true" />
+            全体の統計
+          </Link>
+        </nav>
         {/* メインコンテンツ */}
         <UnifiedChat
           initialFeed={feed}
