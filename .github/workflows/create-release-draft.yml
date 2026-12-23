@@ -1,20 +1,19 @@
 name: Create Draft Release
 
 on:
-  pull_request_target:
-    types: [closed]
+  push:
     branches: [master]
 
 permissions:
   contents: write
+  pull-requests: read
 
 concurrency:
-  group: draft-release-pr-${{ github.event.pull_request.number }}
+  group: draft-release-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
   draft-release:
-    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     steps:
       - name: Create version tag and draft release
@@ -22,8 +21,20 @@ jobs:
         with:
           script: |
             const repo = context.repo;
-            const mergeSha = context.payload.pull_request.merge_commit_sha;
-            if (!mergeSha) throw new Error('Merge commit SHA is missing');
+            const mergeSha = context.sha;
+            const pullRequests = await github.paginate(
+              github.rest.repos.listPullRequestsAssociatedWithCommit,
+              { ...repo, commit_sha: mergeSha, per_page: 100 },
+            );
+            const mergedPullRequest = pullRequests.find(
+              (pullRequest) => pullRequest.merged_at &&
+                pullRequest.base.ref === 'master' &&
+                pullRequest.merge_commit_sha === mergeSha,
+            );
+            if (!mergedPullRequest) {
+              core.info('Skipping: this commit is not a pull request merge into master');
+              return;
+            }
 
             const parseVersion = (name) => {
               const match = /^v(\d+)\.(\d+)\.(\d+)$/.exec(name);
